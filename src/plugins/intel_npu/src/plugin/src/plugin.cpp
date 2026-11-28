@@ -526,7 +526,8 @@ std::shared_ptr<ov::ICompiledModel> Plugin::compile_model(const std::shared_ptr<
                                                         graph,
                                                         localConfig,
                                                         unknownProperties,
-                                                        batch);
+                                                        batch,
+                                                        get_paged_attention_cache_inputs(model));
     } catch (const std::exception& ex) {
         OPENVINO_THROW(ex.what());
     } catch (...) {
