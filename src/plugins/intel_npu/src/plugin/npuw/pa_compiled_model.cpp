@@ -365,6 +365,25 @@ void read_f16_inputs(const std::shared_ptr<ov::Model>& model) {
     model->validate_nodes_and_infer_types();
 }
 
+// NPUW copies a model input into an NPU subrequest's own tensor. The PA op
+// writes the caches, so a PA block on NPU takes the caller's.
+class PABlockOnNPU final : public ov::npuw::v1::subgraphs::ISubgraphBehavior {
+public:
+    bool bind_function_input(ov::npuw::v1::subgraphs::InferContext& ctx,
+                             std::size_t input_idx,
+                             const ov::SoPtr<ov::ITensor>& tensor) override {
+        const auto& port = ctx.target_request->get_compiled_model()->inputs().at(input_idx);
+        if (!ov::npuw::util::is_pa_kv_cache_name(port.get_any_name())) {
+            return false;
+        }
+        ctx.target_request->set_tensor(port, tensor);
+        return true;
+    }
+    void run(ov::npuw::v1::subgraphs::InferContext& ctx) override {
+        ctx.legacy_infer();
+    }
+};
+
 // The NPU takes a PA op only through HostCompile_Interpreter of the plugin's
 // own compiler, which the NPU options of the variants (a driver compiler, the
 // DefaultHW compilation mode parameters) rule out. So the PA blocks compile
@@ -375,7 +394,14 @@ ov::npuw::v1::subgraphs::PatternRegistration compile_pa_blocks_on_npu(const std:
     ov::npuw::v1::subgraphs::PatternRegistration pa_blocks;
     pa_blocks.tag = "pa";
     pa_blocks.compile_stage = [core](ov::npuw::v1::subgraphs::CompiledPipeline& pipeline,
-                                     ov::npuw::v1::subgraphs::Context&) {
+                                     ov::npuw::v1::subgraphs::Context& context) {
+        ov::npuw::v1::subgraphs::RuntimeBehaviorSpec behavior;
+        behavior.registration = pipeline.registration;
+        behavior.context = context;
+        behavior.factory = [](const ov::npuw::v1::subgraphs::Context&) {
+            return std::make_unique<PABlockOnNPU>();
+        };
+        pipeline.runtime_behavior = std::move(behavior);
         pipeline.compile_executor = [core](ov::npuw::v1::subgraphs::CompileContext& block) {
             const auto model = block.model->clone();
             read_f16_inputs(model);
