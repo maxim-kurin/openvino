@@ -18,6 +18,8 @@
 #include "intel_npu/utils/utils.hpp"
 #include "metadata.hpp"
 #include "openvino/pass/constant_folding.hpp"
+#include "openvino/runtime/exec_model_info.hpp"
+#include "transformations.hpp"
 #include "transformations/utils/utils.hpp"
 
 namespace intel_npu {
@@ -159,7 +161,7 @@ void CompiledModel::export_model(std::ostream& stream) const {
 std::shared_ptr<const ov::Model> CompiledModel::get_runtime_model() const {
     ov::ParameterVector parameters;
     ov::ResultVector results;
-    std::shared_ptr<const ov::Model> dummyModel;
+    std::shared_ptr<ov::Model> dummyModel;
 
     try {
         for (const ov::Output<const ov::Node>& nodeOutput : inputs()) {
@@ -202,6 +204,12 @@ std::shared_ptr<const ov::Model> CompiledModel::get_runtime_model() const {
         }
     } catch (const std::exception& e) {
         OPENVINO_THROW("Failed to construct a dummy ov::Model object as runtime model. ", e.what());
+    }
+
+    // Only the PagedAttention caches are in-place inputs, so a model that has them publishes the block size of its
+    // caches.
+    if (dummyModel != nullptr && !_inPlaceInputs.empty()) {
+        dummyModel->set_rt_info(PAGED_ATTENTION_BLOCK_SIZE, ov::exec_model_info::PAGED_ATTENTION_BLOCK_SIZE);
     }
 
     _logger.warning("Returning a dummy ov::Model object that contains only the given parameter and result nodes");
