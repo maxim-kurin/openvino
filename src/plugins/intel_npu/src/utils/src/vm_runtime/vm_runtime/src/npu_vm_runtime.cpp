@@ -606,7 +606,8 @@ DLLEXPORT npu_vm_runtime_result_t NPU_VM_RUNTIME_APICALL npuVMRuntimePredictOutp
 
 DLLEXPORT npu_vm_runtime_result_t NPU_VM_RUNTIME_APICALL
 npuVMRuntimeCreateMemRef(int64_t dimsCount, npu_vm_runtime_mem_ref_handle_t* phMemRef) {
-    if (phMemRef == nullptr || dimsCount <= 0) {
+    // dimsCount 0 is a scalar tensor: one element, no sizes or strides.
+    if (phMemRef == nullptr || dimsCount < 0) {
         return NPU_VM_RUNTIME_RESULT_ERROR_INVALID_NULL_POINTER;
     }
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
