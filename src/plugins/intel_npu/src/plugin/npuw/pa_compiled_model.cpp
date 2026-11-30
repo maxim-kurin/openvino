@@ -401,6 +401,10 @@ ov::npuw::v1::subgraphs::PatternRegistration compile_pa_blocks_on_npu(const std:
         behavior.factory = [](const ov::npuw::v1::subgraphs::Context&) {
             return std::make_unique<PABlockOnNPU>();
         };
+        // Every layer binds its own caches. On a request shared by the layers
+        // the cache addresses change on every call, and the VM runtime records
+        // its command list again instead of replaying it.
+        behavior.request_per_call = true;
         pipeline.runtime_behavior = std::move(behavior);
         pipeline.compile_executor = [core](ov::npuw::v1::subgraphs::CompileContext& block) {
             const auto model = block.model->clone();
