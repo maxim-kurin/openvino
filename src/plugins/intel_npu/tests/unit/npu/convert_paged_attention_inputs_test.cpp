@@ -226,7 +226,9 @@ TEST(PagedAttentionCacheInputsTest, ModelWithoutPagedAttentionHasNone) {
 }
 
 // Compiled offline, so the test needs no device.
-TEST(PagedAttentionRuntimeModelTest, BlockSizeIsPublishedAfterCompile) {
+// E#244289: the prebuilt compiler in download_compiler_libs.cmake has no PagedAttention support, so the test stays
+// disabled until that pin moves past it.
+TEST(PagedAttentionRuntimeModelTest, DISABLED_BlockSizeIsPublishedAfterCompile) {
     const auto model = make_paged_attention_model();
     for (size_t port : {size_t{0}, size_t{1}, size_t{2}}) {
         const auto activation = ov::as_type_ptr<ov::op::v0::Parameter>(model->input(port).get_node_shared_ptr());
