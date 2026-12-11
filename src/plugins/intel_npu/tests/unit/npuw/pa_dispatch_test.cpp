@@ -160,6 +160,12 @@ TEST(PADispatchContract, SampledTokensOutOfRangeRejected) {
     expect_violation(d, "sampled_tokens_indices out of token range");
 }
 
+TEST(PADispatchContract, TokenTypesCountMismatchRejected) {
+    auto d = make_valid_dispatch();
+    d.token_type_ids.assign(static_cast<std::size_t>(d.tokens() + 1), 0);
+    EXPECT_THROW(validate_dispatch(d, kBlockSize, 0u), ov::Exception);
+}
+
 TEST(PADispatchContract, ViolationNamesTheDispatch) {
     auto d = make_valid_dispatch();
     d.past_lens = {0, -1};
@@ -223,6 +229,62 @@ TEST(PAChunkPlan, NoTokensNoRuns) {
 
 TEST(PAChunkPlan, NeedsAOneTokenVariant) {
     EXPECT_THROW(plan_chunks(make_dispatch_of({3}), {8u, 4u}), ov::Exception);
+}
+
+// A dispatch of `seq_lens` text tokens, with image runs as [begin, end) token pairs.
+Dispatch make_dispatch_with_images(const std::vector<int32_t>& seq_lens,
+                                   const std::vector<std::pair<int64_t, int64_t>>& image_runs) {
+    auto d = make_dispatch_of(seq_lens);
+    d.token_type_ids.assign(static_cast<std::size_t>(d.tokens()), 0);
+    for (const auto& [begin, end] : image_runs) {
+        std::fill(d.token_type_ids.begin() + begin, d.token_type_ids.begin() + end, 1);
+    }
+    return d;
+}
+
+const std::vector<std::size_t> kImageChunkSizes = {16u, 4u, 1u};
+
+Runs runs_with_images(const std::vector<int32_t>& seq_lens,
+                      const std::vector<std::pair<int64_t, int64_t>>& image_runs,
+                      const std::vector<std::size_t>& chunk_sizes = kImageChunkSizes) {
+    Runs runs;
+    for (const auto& run : plan_chunks(make_dispatch_with_images(seq_lens, image_runs), chunk_sizes)) {
+        EXPECT_FALSE(run.splits_image_run) << "the run at " << run.first << " splits an image run";
+        runs.emplace_back(run.first, run.size);
+    }
+    return runs;
+}
+
+// The 16-token run would end inside [14, 18). From 14, a 4-token run holds the image run.
+TEST(PAChunkPlan, EndsARunBeforeAnImageRunAVariantHolds) {
+    EXPECT_EQ(runs_with_images({20}, {{14, 18}}), (Runs{{0, 4}, {4, 16}}));
+}
+
+// Ending the first run before [7, 10) lands it inside [3, 5), so it ends before that image run too.
+TEST(PAChunkPlan, EndsARunBeforeAnEarlierImageRunAsWell) {
+    const auto d = make_dispatch_with_images({16}, {{3, 5}, {7, 10}});
+    int64_t end = 0;
+    for (const auto& run : plan_chunks(d, {8u, 4u, 1u})) {
+        EXPECT_FALSE(run.splits_image_run);
+        EXPECT_EQ(run.first, end);
+        end += static_cast<int64_t>(run.size);
+        EXPECT_FALSE(end < 16 && d.token_type_ids[end - 1] != 0 && d.token_type_ids[end] != 0)
+            << "a run ends inside an image run at " << end;
+    }
+    EXPECT_EQ(end, 16);
+}
+
+TEST(PAChunkPlan, SplitsAnImageRunNoVariantHolds) {
+    const auto runs = plan_chunks(make_dispatch_with_images({20}, {{2, 20}}), kImageChunkSizes);
+    ASSERT_EQ(runs.size(), 2u);
+    EXPECT_EQ(runs[0].size, 16u);
+    EXPECT_TRUE(runs[0].splits_image_run);
+    EXPECT_EQ(runs[1].size, 4u);
+}
+
+// The image run [34, 38) of the second subsequence is [14, 18) within it.
+TEST(PAChunkPlan, ReadsTheTokenTypesOfItsSubsequence) {
+    EXPECT_EQ(runs_with_images({20, 20}, {{34, 38}}), (Runs{{0, 16}, {16, 4}, {20, 4}, {24, 16}}));
 }
 
 }  // namespace
